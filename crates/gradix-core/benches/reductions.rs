@@ -22,17 +22,20 @@ fn bench_sum_axes(c: &mut Criterion) {
 
     for &(rows, cols) in &[(100, 100), (1000, 1000), (100, 10000)] {
         let n = rows * cols;
+        // Keep benchmark IDs distinct when different shapes have the same
+        // element count (both 1000x1000 and 100x10000 contain 1,000,000).
+        let shape = format!("{rows}x{cols}");
         group.throughput(Throughput::Elements(n as u64));
         let a = raw(n);
         let l = mat(rows, cols);
 
-        group.bench_with_input(BenchmarkId::new("sum_axis0", n), &n, |ben, _| {
+        group.bench_with_input(BenchmarkId::new("sum_axis0", &shape), &n, |ben, _| {
             ben.iter(|| black_box(<CpuSequential as ReductionOps<f32>>::sum(&a, &l, &[0])))
         });
-        group.bench_with_input(BenchmarkId::new("sum_axis1", n), &n, |ben, _| {
+        group.bench_with_input(BenchmarkId::new("sum_axis1", &shape), &n, |ben, _| {
             ben.iter(|| black_box(<CpuSequential as ReductionOps<f32>>::sum(&a, &l, &[1])))
         });
-        group.bench_with_input(BenchmarkId::new("sum_all", n), &n, |ben, _| {
+        group.bench_with_input(BenchmarkId::new("sum_all", &shape), &n, |ben, _| {
             ben.iter(|| black_box(<CpuSequential as ReductionOps<f32>>::sum(&a, &l, &[0, 1])))
         });
     }
