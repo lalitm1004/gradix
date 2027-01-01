@@ -157,6 +157,25 @@ impl Layout {
         })
     }
 
+    /// Broadcast this layout and `other` to a common shape.
+    ///
+    /// This is the primitive the tensor layer uses to prepare two operands for
+    /// a binary operation: compute the broadcast shape of the two, then
+    /// broadcast each operand to it (using stride-`0` expansion, so no data is
+    /// copied). Returns the two broadcast layouts alongside the shared result
+    /// shape.
+    ///
+    /// Returns [`LayoutError::BroadcastIncompatible`] if the two shapes cannot
+    /// be broadcast together. Unlike [`Layout::broadcast`], either operand may
+    /// have fewer dimensions; the shorter one is right-aligned and prepended
+    /// with size-`1` axes as needed.
+    pub fn broadcast_pair(&self, other: &Layout) -> Result<(Layout, Layout, Shape), LayoutError> {
+        let common = broadcast_shape(self.shape(), other.shape())?;
+        let a = self.broadcast(common.clone())?;
+        let b = other.broadcast(common.clone())?;
+        Ok((a, b, common))
+    }
+
     /// The shape of the layout.
     pub fn shape(&self) -> &Shape {
         &self.shape
@@ -755,4 +774,50 @@ fn remove_index(slice: &[usize], index: usize) -> Vec<usize> {
         .filter(|&(i, _)| i != index)
         .map(|(_, &v)| v)
         .collect()
+}
+
+/// The broadcast shape of two shapes: elementwise `max` over right-aligned
+/// dimensions, where a dimension of `1` is compatible with any value.
+///
+/// Returns [`LayoutError::BroadcastIncompatible`] when two non-`1` dimensions
+/// differ at the same aligned position.
+fn broadcast_shape(a: &Shape, b: &Shape) -> Result<Shape, LayoutError> {
+    let rank = a.rank().max(b.rank());
+    let a_dims = a.dims();
+    let b_dims = b.dims();
+    let mut dims = Vec::with_capacity(rank);
+
+    let a_off = rank - a_dims.len();
+    let b_off = rank - b_dims.len();
+
+    for axis in 0..rank {
+        let da = if axis < a_off {
+            1
+        } else {
+            a_dims[axis - a_off]
+        };
+        let db = if axis < b_off {
+            1
+        } else {
+            b_dims[axis - b_off]
+        };
+
+        let dim = if da == db {
+            da
+        } else if da == 1 {
+            db
+        } else if db == 1 {
+            da
+        } else {
+            return Err(LayoutError::BroadcastIncompatible {
+                axis,
+                dim: da,
+                other: db,
+            });
+        };
+
+        dims.push(dim);
+    }
+
+    Shape::new(dims)
 }

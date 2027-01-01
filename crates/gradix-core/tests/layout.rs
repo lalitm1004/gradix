@@ -305,6 +305,100 @@ fn broadcast_rejects_fewer_dims() {
     assert!(matches!(err, LayoutError::BroadcastIncompatible { .. }));
 }
 
+#[test]
+fn broadcast_pair_common_shape() {
+    let a = Layout::contiguous(Shape::new([1, 3]).unwrap());
+    let b = Layout::contiguous(Shape::new([2, 1]).unwrap());
+
+    let (a, b, common) = a.broadcast_pair(&b).unwrap();
+    assert_eq!(common.dims(), &[2, 3]);
+    // a broadcast [1,3] -> [0,1]; b broadcast [2,1] -> [1,0].
+    assert_eq!(a.strides(), &[0, 1]);
+    assert_eq!(b.strides(), &[1, 0]);
+}
+
+#[test]
+fn broadcast_pair_expands_leading_dims() {
+    let a = Layout::contiguous(Shape::new([3]).unwrap());
+    let b = Layout::contiguous(Shape::new([4, 3]).unwrap());
+
+    let (a, b, common) = a.broadcast_pair(&b).unwrap();
+    assert_eq!(common.dims(), &[4, 3]);
+    assert_eq!(a.strides(), &[0, 1]);
+    assert_eq!(b.strides(), &[3, 1]);
+}
+
+#[test]
+fn broadcast_pair_identical_is_contiguous() {
+    let a = Layout::contiguous(Shape::new([2, 3]).unwrap());
+    let b = Layout::contiguous(Shape::new([2, 3]).unwrap());
+
+    let (ba, bb, common) = a.broadcast_pair(&b).unwrap();
+    assert_eq!(common.dims(), &[2, 3]);
+    assert!(ba.is_contiguous());
+    assert!(bb.is_contiguous());
+}
+
+#[test]
+fn broadcast_pair_rejects_incompatible() {
+    let a = Layout::contiguous(Shape::new([2, 3]).unwrap());
+    let b = Layout::contiguous(Shape::new([5, 3]).unwrap());
+    assert!(matches!(
+        a.broadcast_pair(&b).unwrap_err(),
+        LayoutError::BroadcastIncompatible { .. }
+    ));
+}
+
+#[test]
+fn broadcast_pair_supports_scalar() {
+    let a = Layout::contiguous(Shape::new([]).unwrap());
+    let b = Layout::contiguous(Shape::new([2, 3]).unwrap());
+
+    let (ba, _bb, common) = a.broadcast_pair(&b).unwrap();
+    assert_eq!(common.dims(), &[2, 3]);
+    // Scalar broadcasts to every element with all-zero strides.
+    assert_eq!(ba.strides(), &[0, 0]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn broadcast_pair_is_symmetric(
+        da in proptest::collection::vec(1usize..4usize, 1..3),
+        db in proptest::collection::vec(1usize..4usize, 1..3),
+    ) {
+        let a = Layout::contiguous(Shape::new(da).unwrap());
+        let b = Layout::contiguous(Shape::new(db).unwrap());
+
+        let result = a.broadcast_pair(&b);
+        let rev = b.broadcast_pair(&a);
+
+        match (result, rev) {
+            (Ok((_, _, ca)), Ok((_, _, cb))) => prop_assert_eq!(ca, cb),
+            (Err(_), Err(_)) => (),
+            _ => panic!("broadcast_pair must be symmetric"),
+        }
+    }
+
+    #[test]
+    fn broadcast_pair_result_shape_is_superset(
+        da in proptest::collection::vec(1usize..4usize, 1..3),
+        db in proptest::collection::vec(1usize..4usize, 1..3),
+    ) {
+        let a = Layout::contiguous(Shape::new(da).unwrap());
+        let b = Layout::contiguous(Shape::new(db).unwrap());
+
+        if let Ok((ba, bb, common)) = a.broadcast_pair(&b) {
+            // The common shape's element count is >= each operand's.
+            prop_assert!(common.size() >= a.size());
+            prop_assert!(common.size() >= b.size());
+            prop_assert_eq!(ba.shape(), &common);
+            prop_assert_eq!(bb.shape(), &common);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // permute / transpose
 // ---------------------------------------------------------------------------
