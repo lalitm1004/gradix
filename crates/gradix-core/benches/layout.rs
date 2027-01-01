@@ -1,9 +1,8 @@
 //! Benchmarks for `Layout` offset iteration, the shared hot path underlying
 //! every backend operation.
 //!
-//! `Layout::offsets` does a modulo/divide per element per axis; these
-//! benchmarks isolate that cost for contiguous, broadcast, and strided
-//! layouts, plus the index-tuple iterator used by generic kernels.
+//! These benchmarks isolate the cost of contiguous, broadcast, and strided
+//! offset iteration, plus the index-tuple iterator used by generic kernels.
 //!
 //! All results are passed through [`std::hint::black_box`] so the compiler
 //! cannot dead-code-eliminate the offset computation.
@@ -40,8 +39,8 @@ fn bench_offsets(c: &mut Criterion) {
 fn bench_offsets_rank(c: &mut Criterion) {
     let mut group = c.benchmark_group("layout/offsets_by_rank");
 
-    // Same element count, increasing rank: shows the per-axis modulo/divide
-    // cost scaling with rank.
+    // Same element count, increasing rank: shows how incremental offset
+    // iteration scales with rank.
     for dims in &[
         vec![262144usize],
         vec![512, 512],

@@ -249,6 +249,107 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
+// offsets: non-contiguous, broadcast, sliced, and overflow paths
+// ---------------------------------------------------------------------------
+
+#[test]
+fn offsets_transposed_matches_offset_of() {
+    let layout = Layout::contiguous(Shape::new([2, 3]).unwrap());
+    let t = layout.transpose(0, 1).unwrap();
+    assert!(!t.is_contiguous());
+
+    let offsets: Vec<usize> = t.offsets().collect();
+    let indices: Vec<Vec<usize>> = t.indices().collect();
+    assert_eq!(offsets.len(), t.size());
+
+    for (offset, idx) in offsets.iter().zip(&indices) {
+        assert_eq!(*offset, t.offset_of(idx).unwrap());
+    }
+}
+
+#[test]
+fn offsets_broadcast_repeats_stride_zero() {
+    // Broadcasting [3] -> [2, 3] gives strides [0, 1]: the single row's offsets
+    // repeat for every leading-axis element.
+    let src = Layout::contiguous(Shape::new([3]).unwrap());
+    let b = src.broadcast(Shape::new([2, 3]).unwrap()).unwrap();
+    assert_eq!(b.strides(), &[0, 1]);
+
+    let offsets: Vec<usize> = b.offsets().collect();
+    assert_eq!(offsets, vec![0, 1, 2, 0, 1, 2]);
+}
+
+#[test]
+fn offsets_sliced_shifts_by_offset() {
+    let layout = Layout::contiguous(Shape::new([3, 4]).unwrap());
+    let s = layout.slice(&[1..2, 0..4]).unwrap();
+    assert_eq!(s.offset(), 4);
+
+    assert_eq!(s.offsets().collect::<Vec<_>>(), vec![4, 5, 6, 7]);
+}
+
+#[test]
+fn offsets_scalar_and_empty() {
+    let scalar = Layout::contiguous(Shape::new([]).unwrap());
+    assert_eq!(scalar.offsets().collect::<Vec<_>>(), vec![0]);
+
+    let empty = Layout::contiguous(Shape::new([3, 0]).unwrap());
+    assert_eq!(empty.offsets().collect::<Vec<_>>(), Vec::<usize>::new());
+}
+
+#[test]
+fn offsets_size_hint_is_exact() {
+    let layout = Layout::contiguous(Shape::new([2, 3]).unwrap());
+    let mut it = layout.offsets();
+    assert_eq!(it.size_hint(), (6, Some(6)));
+    let _ = it.next();
+    assert_eq!(it.size_hint(), (5, Some(5)));
+}
+
+#[test]
+#[should_panic(expected = "offset arithmetic overflowed usize")]
+fn offsets_panics_on_overflow() {
+    // A contiguous size-2 layout starting at `usize::MAX`: the second element
+    // would overflow `usize`.
+    let layout = Layout::from_parts(Shape::new([2]).unwrap(), vec![1], usize::MAX).unwrap();
+    let _: Vec<usize> = layout.offsets().collect();
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn offsets_transposed_agree_with_offset_of(
+        dims in proptest::collection::vec(1usize..6usize, 2..4)
+    ) {
+        let layout = Layout::contiguous(Shape::new(dims).unwrap());
+        let rank = layout.rank();
+        let t = layout.transpose(0, rank - 1).unwrap();
+
+        let offsets: Vec<usize> = t.offsets().collect();
+        let indices: Vec<Vec<usize>> = t.indices().collect();
+        prop_assert_eq!(offsets.len(), t.size());
+
+        for (offset, idx) in offsets.iter().zip(&indices) {
+            prop_assert_eq!(*offset, t.offset_of(idx).unwrap());
+        }
+    }
+
+    #[test]
+    fn offsets_unchecked_agree_for_transposed(
+        dims in proptest::collection::vec(1usize..6usize, 2..4)
+    ) {
+        let layout = Layout::contiguous(Shape::new(dims).unwrap());
+        let rank = layout.rank();
+        let t = layout.transpose(0, rank - 1).unwrap();
+
+        let a: Vec<usize> = t.offsets().collect();
+        let b: Vec<usize> = unsafe { t.offsets_unchecked().collect() };
+        prop_assert_eq!(a, b);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Broadcasting
 // ---------------------------------------------------------------------------
 

@@ -39,7 +39,8 @@ impl<T: Element> Backend<T> for CpuSequential {
 
     fn compact(storage: &Vec<T>, layout: Layout) -> Vec<T> {
         if layout.is_contiguous() {
-            storage.to_vec()
+            let start = layout.offset();
+            storage[start..start + layout.size()].to_vec()
         } else {
             layout.offsets().map(|i| storage[i]).collect()
         }
@@ -374,6 +375,18 @@ impl<T: Element> SelectOps<T> for CpuSequential {
         b: &Vec<T>,
         bl: &Layout,
     ) -> Vec<T> {
+        if cond_l.is_contiguous() && al.is_contiguous() && bl.is_contiguous() {
+            let size = cond_l.size().min(al.size()).min(bl.size());
+            let cond_start = cond_l.offset();
+            let a_start = al.offset();
+            let b_start = bl.offset();
+            return cond[cond_start..cond_start + size]
+                .iter()
+                .zip(&a[a_start..a_start + size])
+                .zip(&b[b_start..b_start + size])
+                .map(|((&choose_a, &av), &bv)| if choose_a { av } else { bv })
+                .collect();
+        }
         cond_l
             .offsets()
             .zip(al.offsets())
@@ -390,7 +403,8 @@ impl<T: Element> SelectOps<T> for CpuSequential {
 /// Apply `f` to each element of `a` under `al`, producing a contiguous result.
 fn map<T: Element, U>(a: &[T], al: &Layout, f: impl Fn(T) -> U) -> Vec<U> {
     if al.is_contiguous() {
-        a.iter().map(|&x| f(x)).collect()
+        let start = al.offset();
+        a[start..start + al.size()].iter().map(|&x| f(x)).collect()
     } else {
         al.offsets().map(|i| f(a[i])).collect()
     }
@@ -405,6 +419,16 @@ fn zip_map<T: Element, U>(
     bl: &Layout,
     f: impl Fn(T, T) -> U,
 ) -> Vec<U> {
+    if al.is_contiguous() && bl.is_contiguous() {
+        let size = al.size().min(bl.size());
+        let a_start = al.offset();
+        let b_start = bl.offset();
+        return a[a_start..a_start + size]
+            .iter()
+            .zip(&b[b_start..b_start + size])
+            .map(|(&x, &y)| f(x, y))
+            .collect();
+    }
     al.offsets()
         .zip(bl.offsets())
         .map(|(i, j)| f(a[i], b[j]))
@@ -414,6 +438,14 @@ fn zip_map<T: Element, U>(
 /// Apply `f` pairwise into `a` (which must already be contiguous and the
 /// broadcast result shape), reading `b` under `bl`.
 fn zip_inplace<T: Element>(a: &mut [T], b: &[T], bl: &Layout, f: impl Fn(T, T) -> T) {
+    if bl.is_contiguous() {
+        let start = bl.offset();
+        let len = a.len().min(bl.size());
+        for (x, &y) in a.iter_mut().zip(&b[start..start + len]) {
+            *x = f(*x, y);
+        }
+        return;
+    }
     for (a, j) in a.iter_mut().zip(bl.offsets()) {
         *a = f(*a, b[j]);
     }
@@ -438,39 +470,114 @@ fn reduce<T: Element>(
     let rank = dims.len();
 
     let reduced = normalize_axes(axes, rank);
+    let mut is_reduced = vec![false; rank];
+    for &axis in &reduced {
+        is_reduced[axis] = true;
+    }
 
     // Output dims: all axes not reduced.
     let out_dims: Vec<usize> = dims
         .iter()
         .enumerate()
-        .filter(|&(i, _)| !reduced.contains(&i))
+        .filter(|&(i, _)| !is_reduced[i])
         .map(|(_, &d)| d)
         .collect();
     let out_size: usize = out_dims.iter().product::<usize>();
 
-    // Initialize each cell to the identity, or leave it `None` so the first
-    // element seeds it (for min/max).
-    let mut out: Vec<Option<T>> = match init {
-        Some(v) => vec![Some(v); out_size],
-        None => vec![None; out_size],
-    };
-
-    for (i, &value) in a.iter().enumerate() {
-        let coords = unravel(i, dims);
-        let out_coord: Vec<usize> = coords
-            .iter()
-            .enumerate()
-            .filter(|&(ax, _)| !reduced.contains(&ax))
-            .map(|(_, &c)| c)
-            .collect();
-        let out_idx = ravel(&out_coord, &out_dims);
-        out[out_idx] = Some(match out[out_idx] {
-            Some(acc) => f(acc, value),
-            None => value,
-        });
+    // A contiguous reduction over a suffix is a collection of contiguous
+    // chunks. This covers full reductions and the common last-axis case.
+    let suffix_start = rank - reduced.len();
+    let reduces_suffix = (0..rank).all(|axis| is_reduced[axis] == (axis >= suffix_start));
+    if al.is_contiguous() && reduces_suffix {
+        let reduce_size: usize = dims[suffix_start..].iter().product();
+        if reduce_size != 0 {
+            let mut result = Vec::with_capacity(out_size);
+            let start = al.offset();
+            let input = &a[start..start + al.size()];
+            for chunk in input.chunks_exact(reduce_size) {
+                let value = match init {
+                    Some(identity) => chunk.iter().copied().fold(identity, &f),
+                    None => {
+                        let mut values = chunk.iter().copied();
+                        let first = values.next().unwrap();
+                        values.fold(first, &f)
+                    }
+                };
+                result.push(value);
+            }
+            return result;
+        }
+        if let Some(identity) = init {
+            return vec![identity; out_size];
+        }
     }
 
-    out.into_iter().map(|o| o.unwrap()).collect()
+    // Initialize each cell to the identity, or leave it `None` so the first
+    // element seeds it (for min/max).
+    let mut out_strides = vec![0usize; rank];
+    let mut output_stride = 1usize;
+    for axis in (0..rank).rev() {
+        if !is_reduced[axis] {
+            out_strides[axis] = output_stride;
+            output_stride *= dims[axis];
+        }
+    }
+
+    if let Some(identity) = init {
+        let mut out = vec![identity; out_size];
+        for_each_reduction_index(
+            dims,
+            &out_strides,
+            al.offsets().map(|i| a[i]),
+            |out_idx, value| {
+                out[out_idx] = f(out[out_idx], value);
+            },
+        );
+        out
+    } else {
+        let mut out = vec![None; out_size];
+        for_each_reduction_index(
+            dims,
+            &out_strides,
+            al.offsets().map(|i| a[i]),
+            |out_idx, value| {
+                out[out_idx] = Some(match out[out_idx] {
+                    Some(acc) => f(acc, value),
+                    None => value,
+                });
+            },
+        );
+        out.into_iter().map(|o| o.unwrap()).collect()
+    }
+}
+
+/// Visit values in row-major order while maintaining the corresponding output
+/// cell with a coordinate odometer. Coordinates are allocated once per
+/// reduction instead of once per input element.
+fn for_each_reduction_index<T: Copy>(
+    dims: &[usize],
+    out_strides: &[usize],
+    values: impl Iterator<Item = T>,
+    mut f: impl FnMut(usize, T),
+) {
+    let mut coords = vec![0usize; dims.len()];
+    let mut out_idx = 0usize;
+    for value in values {
+        f(out_idx, value);
+        for axis in (0..dims.len()).rev() {
+            let dim = dims[axis];
+            if dim == 0 {
+                break;
+            }
+            coords[axis] += 1;
+            out_idx += out_strides[axis];
+            if coords[axis] < dim {
+                break;
+            }
+            coords[axis] = 0;
+            out_idx -= dim * out_strides[axis];
+        }
+    }
 }
 
 /// The number of elements contributing to each reduction cell.
@@ -596,40 +703,67 @@ fn matmul<T: Numeric>(
         return out;
     }
 
-    // For each batch, m, n: sum over k.
-    // We walk output in row-major order and, for each, loop over k.
-    // Input offsets computed via `offset_of` on the (broadcast-aligned) layouts.
-    // We right-align batch coords against each operand's own batch rank.
+    // Walk the right-hand matrix by rows so its innermost dimension is
+    // contiguous for the usual row-major case. The output starts at zero and
+    // each cell still receives products in increasing-k order.
     let a_batch_rank = a_batch.len();
     let b_batch_rank = b_batch.len();
     let batch_rank = batch.len();
+    let a_m_stride = al.strides()[a_batch_rank];
+    let a_k_stride = al.strides()[a_batch_rank + 1];
+    let b_k_stride = bl.strides()[b_batch_rank];
+    let b_n_stride = bl.strides()[b_batch_rank + 1];
 
     for bi in 0..batch_size {
         let batch_coords = unravel(bi, &batch);
-        // Right-align into each operand's batch coordinate space.
-        let a_bc: Vec<usize> = batch_coords[batch_rank - a_batch_rank..].to_vec();
-        let b_bc: Vec<usize> = batch_coords[batch_rank - b_batch_rank..].to_vec();
+        let a_base = batch_base_offset(al, &batch_coords, batch_rank, a_batch_rank);
+        let b_base = batch_base_offset(bl, &batch_coords, batch_rank, b_batch_rank);
+        let out_base = bi * m * n;
 
-        for i in 0..m {
-            for j in 0..n {
-                let mut acc = zero;
-                for k in 0..k_a {
-                    let mut ai = a_bc.clone();
-                    ai.push(i);
-                    ai.push(k);
-                    let mut bj = b_bc.clone();
-                    bj.push(k);
-                    bj.push(j);
-                    let av = a[al.offset_of(&ai).unwrap()];
-                    let bv = b[bl.offset_of(&bj).unwrap()];
-                    acc = add(acc, mul(av, bv));
+        const TILE: usize = 32;
+        for i0 in (0..m).step_by(TILE) {
+            for k0 in (0..k_a).step_by(TILE) {
+                for j0 in (0..n).step_by(TILE) {
+                    for i in i0..i0.saturating_add(TILE).min(m) {
+                        let a_row = a_base + i * a_m_stride;
+                        let out_row = out_base + i * n;
+                        for k in k0..k0.saturating_add(TILE).min(k_a) {
+                            let av = a[a_row + k * a_k_stride];
+                            let b_row = b_base + k * b_k_stride;
+                            for j in j0..j0.saturating_add(TILE).min(n) {
+                                let out_idx = out_row + j;
+                                out[out_idx] =
+                                    add(out[out_idx], mul(av, b[b_row + j * b_n_stride]));
+                            }
+                        }
+                    }
                 }
-                out[((bi * m + i) * n) + j] = acc;
             }
         }
     }
 
     out
+}
+
+/// Compute the base storage offset for one broadcasted batch coordinate.
+fn batch_base_offset(
+    layout: &Layout,
+    batch_coords: &[usize],
+    batch_rank: usize,
+    operand_batch_rank: usize,
+) -> usize {
+    let mut offset = layout.offset();
+    let leading = batch_rank - operand_batch_rank;
+    for axis in 0..operand_batch_rank {
+        let dim = layout.shape().dims()[axis];
+        let coord = if dim == 1 {
+            0
+        } else {
+            batch_coords[leading + axis]
+        };
+        offset += coord * layout.strides()[axis];
+    }
+    offset
 }
 
 fn broadcast_batch(a: &[usize], b: &[usize]) -> Vec<usize> {

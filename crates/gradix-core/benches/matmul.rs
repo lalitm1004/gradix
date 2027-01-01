@@ -1,8 +1,7 @@
 //! Benchmarks for matrix multiplication on the `CpuSequential` backend.
 //!
-//! The current matmul is a naive un-tiled triple loop with per-element
-//! allocation. These benchmarks quantify the current cost across square matrix
-//! sizes, which is the key target for tiling, SIMD, and allocation removal.
+//! The CPU matmul uses cache tiles and direct stride-based indexing. These
+//! benchmarks quantify its cost across square, rectangular, and batched shapes.
 
 use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
 use gradix_core::backend::cpu::CpuSequential;

@@ -26,6 +26,7 @@
 //! can use the `*_unchecked` variants, which skip those checks and treat
 //! out-of-bounds input as undefined behavior.
 mod error;
+mod offsets;
 mod shape;
 
 pub use error::LayoutError;
@@ -337,18 +338,7 @@ impl Layout {
     /// Panics if the offset arithmetic overflows, which is only reachable for
     /// shapes near `usize::MAX`.
     pub fn offsets(&self) -> impl Iterator<Item = usize> + '_ {
-        let rank = self.rank();
-        let dims = self.shape.dims().to_vec();
-        (0..self.size()).map(move |mut i| {
-            let mut offset = self.offset;
-            for axis in (0..rank).rev() {
-                let dim = dims[axis];
-                let idx = if dim == 0 { 0 } else { i % dim };
-                offset += idx * self.strides[axis];
-                i /= dim.max(1);
-            }
-            offset
-        })
+        offsets::Offsets::<true>::new(self)
     }
 
     /// As [`Layout::offsets`], but without overflow checks.
@@ -358,18 +348,7 @@ impl Layout {
     /// The caller must ensure the offset arithmetic cannot overflow; use the
     /// checked [`Layout::offsets`] when this is not known.
     pub unsafe fn offsets_unchecked(&self) -> impl Iterator<Item = usize> + '_ {
-        let rank = self.rank();
-        let dims = self.shape.dims().to_vec();
-        (0..self.size()).map(move |mut i| {
-            let mut offset = self.offset;
-            for axis in (0..rank).rev() {
-                let dim = dims[axis];
-                let idx = if dim == 0 { 0 } else { i % dim };
-                offset += idx * self.strides[axis];
-                i /= dim.max(1);
-            }
-            offset
-        })
+        offsets::Offsets::<false>::new(self)
     }
 
     /// An iterator over the index tuple of every element in row-major order.
