@@ -119,6 +119,3 @@ impl<const CHECKED: bool> Iterator for Offsets<CHECKED> {
 }
 
 impl<const CHECKED: bool> ExactSizeIterator for Offsets<CHECKED> {}
-
-#[cfg(test)]
-mod tests;

@@ -8,7 +8,7 @@ use super::DType;
 
 /// Every variant, in canonical declaration order. Used to drive table tests so
 /// that adding a variant forces a decision about every predicate and metadata.
-const ALL: [DType; 11] = [
+const ALL: [DType; 13] = [
     DType::BOOL,
     DType::U8,
     DType::U16,
@@ -18,21 +18,23 @@ const ALL: [DType; 11] = [
     DType::I16,
     DType::I32,
     DType::I64,
+    DType::BF16,
+    DType::F16,
     DType::F32,
     DType::F64,
 ];
 
-const ALL_NAMES: [&str; 11] = [
-    "bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64",
+const ALL_NAMES: [&str; 13] = [
+    "bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "bf16", "f16", "f32", "f64",
 ];
 
-const ALL_SIZES: [usize; 11] = [1, 1, 2, 4, 8, 1, 2, 4, 8, 4, 8];
+const ALL_SIZES: [usize; 13] = [1, 1, 2, 4, 8, 1, 2, 4, 8, 2, 2, 4, 8];
 
 #[test]
 fn enum_is_exhaustive_and_names_line_up() {
     // The number of variants must stay in lockstep with the tables above; a
     // new variant w/o a corresponding entry here is a silent coverage gap.
-    assert_eq!(ALL.len(), 11);
+    assert_eq!(ALL.len(), 13);
     assert_eq!(ALL_NAMES.len(), ALL.len());
     assert_eq!(ALL_SIZES.len(), ALL.len());
 
@@ -62,21 +64,21 @@ type TruthRow = (fn(&DType) -> bool, u16, &'static str);
 /// A `1` bit means the predicate is `true` for that variant. This encodes the
 /// full truth table in one place and is checked against the live predicates.
 ///
-/// Bit `10 - i` corresponds to `ALL[i]` (MSB = `ALL[0]` = `BOOL`), in
+/// Bit `12 - i` corresponds to `ALL[i]` (MSB = `ALL[0]` = `BOOL`), in
 /// declaration order:
 ///
 /// ```text
-/// bit 10          9 8 7 6    5 4 3 2    1 0
-///      BOOL        U8..U64    I8..I64    F32 F64
+/// bit 12          11 10 9 8    7 6 5 4    3 2      1 0
+///      BOOL        U8..U64     I8..I64    BF16 F16  F32 F64
 /// ```
 const fn truth_table() -> [TruthRow; 6] {
     [
-        (DType::is_bool, 0b100_0000_0000, "is_bool"),
-        (DType::is_numeric, 0b011_1111_1111, "is_numeric"),
-        (DType::is_integer, 0b011_1111_1100, "is_integer"),
-        (DType::is_signed, 0b000_0011_1111, "is_signed"),
-        (DType::is_unsigned, 0b011_1100_0000, "is_unsigned"),
-        (DType::is_float, 0b000_0000_0011, "is_float"),
+        (DType::is_bool, 0b1_0000_0000_0000, "is_bool"),
+        (DType::is_numeric, 0b0_1111_1111_1111, "is_numeric"),
+        (DType::is_integer, 0b0_1111_1111_0000, "is_integer"),
+        (DType::is_signed, 0b0_0000_1111_1111, "is_signed"),
+        (DType::is_unsigned, 0b0_1111_0000_0000, "is_unsigned"),
+        (DType::is_float, 0b0_0000_0000_1111, "is_float"),
     ]
 }
 
@@ -87,7 +89,7 @@ fn predicate_truth_table_matches() {
         let got = ALL
             .iter()
             .enumerate()
-            .fold(0u16, |acc, (i, d)| acc | ((pred(d) as u16) << (10 - i)));
+            .fold(0u16, |acc, (i, d)| acc | ((pred(d) as u16) << (12 - i)));
         assert_eq!(got, expected, "predicate `{name}` truth table mismatch");
     }
 }

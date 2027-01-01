@@ -39,6 +39,10 @@ pub enum DType {
     /// A signed 64-bit integer (`i64`).
     I64,
 
+    /// A 16-bit brain floating-point number (bfloat16).
+    BF16,
+    /// A 16-bit IEEE 754 half-precision floating-point number.
+    F16,
     /// A 32-bit IEEE 754 float (`f32`).
     F32,
     /// A 64-bit IEEE 754 float (`f64`).
@@ -50,7 +54,7 @@ impl DType {
     pub const fn size_of(&self) -> usize {
         match self {
             DType::BOOL | DType::U8 | DType::I8 => 1,
-            DType::U16 | DType::I16 => 2,
+            DType::U16 | DType::I16 | DType::BF16 | DType::F16 => 2,
             DType::U32 | DType::I32 | DType::F32 => 4,
             DType::U64 | DType::I64 | DType::F64 => 8,
         }
@@ -90,7 +94,14 @@ impl DType {
     pub const fn is_signed(&self) -> bool {
         matches!(
             self,
-            DType::I8 | DType::I16 | DType::I32 | DType::I64 | DType::F32 | DType::F64
+            DType::I8
+                | DType::I16
+                | DType::I32
+                | DType::I64
+                | DType::BF16
+                | DType::F16
+                | DType::F32
+                | DType::F64
         )
     }
 
@@ -101,7 +112,7 @@ impl DType {
 
     /// Whether this is a floating-point type.
     pub const fn is_float(&self) -> bool {
-        matches!(self, DType::F32 | DType::F64)
+        matches!(self, DType::BF16 | DType::F16 | DType::F32 | DType::F64)
     }
 
     /// The canonical name of this type, such as `"f32"` or `"bool"`.
@@ -119,6 +130,8 @@ impl DType {
             DType::I32 => "i32",
             DType::I64 => "i64",
 
+            DType::BF16 => "bf16",
+            DType::F16 => "f16",
             DType::F32 => "f32",
             DType::F64 => "f64",
         }

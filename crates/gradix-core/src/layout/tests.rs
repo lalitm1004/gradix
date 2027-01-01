@@ -6,8 +6,8 @@
 //! and the checked/unchecked arithmetic split. Behavioral cross-checks against
 //! `offset_of`/`indices` live in `crates/gradix-core/tests/layout/main.rs`.
 
-use super::Offsets;
-use crate::layout::{Layout, Shape};
+use super::offsets::Offsets;
+use super::{Layout, Shape};
 
 /// Collect a checked iterator over the given layout.
 fn collect_checked(layout: &Layout) -> Vec<usize> {

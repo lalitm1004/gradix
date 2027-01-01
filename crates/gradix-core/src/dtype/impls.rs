@@ -7,6 +7,8 @@
 //! exist only to avoid repeating boilerplate per type; each delegation simply
 //! forwards to the corresponding inherent method on the primitive.
 
+use half::{bf16, f16};
+
 use crate::dtype::DType;
 use crate::dtype::traits::{
     Boolean, Element, Float, Integer, Numeric, Signed, SignedInteger, UnsignedInteger,
@@ -35,6 +37,8 @@ impl_element! {
     i32 => I32,
     i64 => I64,
 
+    f16 => F16,
+    bf16 => BF16,
     f32 => F32,
     f64 => F64,
 }
@@ -100,18 +104,22 @@ macro_rules! impl_numeric_integer {
 }
 
 macro_rules! impl_numeric_float {
-    ($($ty:ty),* $(,)?) => {
+    ($($ty:ty => {
+        zero: $zero:expr,
+        one: $one:expr,
+        from_usize: $from_usize:expr
+    }),* $(,)?) => {
         $(
             impl Numeric for $ty {
-                const ZERO: Self = 0 as Self;
-                const ONE: Self = 1 as Self;
+                const ZERO: Self = $zero;
+                const ONE: Self = $one;
 
                 fn is_zero(self) -> bool {
                     self == Self::ZERO
                 }
 
                 fn from_usize(n: usize) -> Self {
-                    n as Self
+                    ($from_usize)(n)
                 }
 
                 fn min(self, rhs: Self) -> Self {
@@ -136,7 +144,26 @@ impl_numeric_integer! {
 }
 
 impl_numeric_float! {
-   f32, f64
+    bf16 => {
+        zero: bf16::ZERO,
+        one: bf16::ONE,
+        from_usize: |n| bf16::from_f64(n as f64)
+    },
+    f16 => {
+        zero: f16::ZERO,
+        one: f16::ONE,
+        from_usize: |n| f16::from_f64(n as f64)
+    },
+    f32 => {
+        zero: 0.0,
+        one: 1.0,
+        from_usize: |n| n as f32
+    },
+    f64 => {
+        zero: 0.0,
+        one: 1.0,
+        from_usize: |n| n as f64
+    },
 }
 
 macro_rules! impl_signed {
@@ -144,11 +171,36 @@ macro_rules! impl_signed {
         $(
             impl Signed for $ty {
                 fn abs(self) -> Self {
-                    self.abs()
+                    <$ty>::abs(self)
                 }
 
                 fn signum(self) -> Self {
-                    self.signum()
+                    <$ty>::signum(self)
+                }
+
+                fn is_positive(self) -> bool {
+                    self > Self::ZERO
+                }
+
+                fn is_negative(self) -> bool {
+                    self < Self::ZERO
+                }
+            }
+        )*
+    };
+}
+
+macro_rules! impl_signed_half {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl Signed for $ty {
+                fn abs(self) -> Self {
+                    // Both formats keep the sign in the top bit
+                    Self::from_bits(self.to_bits() & 0x7FFF)
+                }
+
+                fn signum(self) -> Self {
+                    <$ty>::signum(self)
                 }
 
                 fn is_positive(self) -> bool {
@@ -165,7 +217,11 @@ macro_rules! impl_signed {
 
 impl_signed! {
     i8, i16, i32, i64,
-    f32, f64
+    f32, f64,
+}
+
+impl_signed_half! {
+    bf16, f16,
 }
 
 macro_rules! impl_integer {
@@ -361,6 +417,71 @@ macro_rules! impl_float {
     };
 }
 
+macro_rules! via_f32 {
+    ($($name:ident),* $(,)?) => {
+        $(
+            fn $name(self) -> Self {
+                Self::from_f32(self.to_f32().$name())
+            }
+        )*
+    };
+}
+
+macro_rules! impl_float_half {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl Float for $ty {
+                const EPSILON: Self = <$ty>::EPSILON;
+                const MIN: Self = <$ty>::MIN;
+                const MAX: Self = <$ty>::MAX;
+
+                const INFINITY: Self = <$ty>::INFINITY;
+                const NEG_INFINITY: Self = <$ty>::NEG_INFINITY;
+                const NAN: Self = <$ty>::NAN;
+
+                via_f32!(
+                    sqrt, exp, ln, floor, ceil, round,
+                    tanh, sinh, cosh, sin, cos, tan,
+                    log2, log10, exp2, recip, ln_1p, exp_m1,
+                );
+
+                fn rsqrt(self) -> Self {
+                    Self::from_f32(self.to_f32().sqrt().recip())
+                }
+
+                fn powi(self, n: i32) -> Self {
+                    Self::from_f32(self.to_f32().powi(n))
+                }
+
+                fn powf(self, n: Self) -> Self {
+                    Self::from_f32(self.to_f32().powf(n.to_f32()))
+                }
+
+                fn sigmoid(self) -> Self {
+                    let x = self.to_f32();
+                    Self::from_f32(1.0 / (1.0 + (-x).exp()))
+                }
+
+                fn is_finite(self) -> bool {
+                    <$ty>::is_finite(self)
+                }
+
+                fn is_nan(self) -> bool {
+                    <$ty>::is_nan(self)
+                }
+
+                fn from_f64(n: f64) -> Self {
+                    <$ty>::from_f64(n)
+                }
+            }
+        )*
+    };
+}
+
 impl_float! {
-    f32, f64
+    f32, f64,
+}
+
+impl_float_half! {
+    bf16, f16
 }

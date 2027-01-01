@@ -800,3 +800,6 @@ fn broadcast_shape(a: &Shape, b: &Shape) -> Result<Shape, LayoutError> {
 
     Shape::new(dims)
 }
+
+#[cfg(test)]
+mod tests;

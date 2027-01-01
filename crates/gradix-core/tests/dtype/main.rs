@@ -14,6 +14,7 @@
 //! comparison use fully-qualified trait syntax to avoid ambiguity.
 
 use approx::assert_abs_diff_eq;
+use half::{bf16, f16};
 use proptest::prelude::*;
 use static_assertions::{assert_impl_all, assert_not_impl_any};
 
@@ -44,8 +45,12 @@ mod hierarchy {
     assert_impl_all!(i64: Integer, SignedInteger, Signed);
     assert_not_impl_any!(i8: UnsignedInteger);
 
+    assert_impl_all!(f16: Float, Signed);
+    assert_impl_all!(bf16: Float, Signed);
     assert_impl_all!(f32: Float, Signed);
     assert_impl_all!(f64: Float, Signed);
+    assert_not_impl_any!(f16: Integer, SignedInteger, UnsignedInteger);
+    assert_not_impl_any!(bf16: Integer, SignedInteger, UnsignedInteger);
     assert_not_impl_any!(f32: Integer, SignedInteger, UnsignedInteger);
     assert_not_impl_any!(f64: Integer, SignedInteger, UnsignedInteger);
 
@@ -60,6 +65,8 @@ mod hierarchy {
     assert_impl_all!(i16: Element);
     assert_impl_all!(i32: Element);
     assert_impl_all!(i64: Element);
+    assert_impl_all!(f16: Element);
+    assert_impl_all!(bf16: Element);
     assert_impl_all!(f32: Element);
     assert_impl_all!(f64: Element);
 
@@ -97,6 +104,8 @@ element_lockstep! {
     i16  => I16  => 2 => 16,
     i32  => I32  => 4 => 32,
     i64  => I64  => 8 => 64,
+    bf16 => BF16 => 2 => 16,
+    f16  => F16  => 2 => 16,
     f32  => F32  => 4 => 32,
     f64  => F64  => 8 => 64,
 }
@@ -113,6 +122,8 @@ fn dtype_names_match_primitives() {
         (DType::I16, "i16"),
         (DType::I32, "i32"),
         (DType::I64, "i64"),
+        (DType::BF16, "bf16"),
+        (DType::F16, "f16"),
         (DType::F32, "f32"),
         (DType::F64, "f64"),
     ] {
@@ -149,7 +160,7 @@ fn float_constants_match_std() {
             assert!(<$ty as Float>::NAN.is_nan());
         )*};
     }
-    check!(f32, f64);
+    check!(f16, bf16, f32, f64);
 }
 
 #[test]
@@ -161,6 +172,16 @@ fn numeric_identity_constants_match_std() {
         )*};
     }
     check!(u8, u16, u32, u64, i8, i16, i32, i64, f32, f64);
+}
+
+#[test]
+fn half_numeric_identity_constants() {
+    // The half types have no `as` cast from integers, so their ZERO/ONE are
+    // the `half` crate's associated constants rather than `0 as Self`.
+    assert_eq!(<f16 as Numeric>::ZERO, f16::ZERO);
+    assert_eq!(<f16 as Numeric>::ONE, f16::ONE);
+    assert_eq!(<bf16 as Numeric>::ZERO, bf16::ZERO);
+    assert_eq!(<bf16 as Numeric>::ONE, bf16::ONE);
 }
 
 // ---------------------------------------------------------------------------
@@ -206,6 +227,24 @@ fn float_numeric_basics() {
         )*};
     }
     check!(f32, f64);
+}
+
+#[test]
+fn half_numeric_basics() {
+    macro_rules! check {
+        ($($ty:ty),*) => {$(
+            assert_eq!(<$ty as Numeric>::min(<$ty>::from_f64(3.0), <$ty>::from_f64(5.0)), <$ty>::from_f64(3.0));
+            assert_eq!(<$ty as Numeric>::max(<$ty>::from_f64(3.0), <$ty>::from_f64(5.0)), <$ty>::from_f64(5.0));
+            // IEEE minNum/maxNum ignore NaN.
+            assert_eq!(<$ty as Numeric>::min(<$ty as Float>::NAN, <$ty>::from_f64(5.0)), <$ty>::from_f64(5.0));
+            assert_eq!(<$ty as Numeric>::max(<$ty as Float>::NAN, <$ty>::from_f64(5.0)), <$ty>::from_f64(5.0));
+            assert_eq!(<$ty as Numeric>::clamp(<$ty>::from_f64(10.0), <$ty>::from_f64(0.0), <$ty>::from_f64(5.0)), <$ty>::from_f64(5.0));
+            assert!(<$ty as Numeric>::is_zero(<$ty>::from_f64(0.0)));
+            assert!(!<$ty as Numeric>::is_zero(<$ty>::from_f64(1.0)));
+            assert_eq!(<$ty as Numeric>::from_usize(42), <$ty>::from_f64(42.0));
+        )*};
+    }
+    check!(f16, bf16);
 }
 
 #[test]
@@ -274,6 +313,26 @@ fn signed_abs_signum_basic() {
     assert!(!<i32 as Signed>::is_positive(0));
     assert!(<i32 as Signed>::is_negative(-1));
     assert!(!<i32 as Signed>::is_negative(0));
+}
+
+#[test]
+fn half_signed_abs_signum_basic() {
+    // The half `abs` clears the sign bit directly rather than delegating to an
+    // inherent method, so exercise it alongside signum and positivity.
+    macro_rules! check {
+        ($($ty:ty),*) => {$(
+            assert_eq!(<$ty as Signed>::abs(<$ty>::from_f64(-3.0)), <$ty>::from_f64(3.0));
+            assert_eq!(<$ty as Signed>::abs(<$ty>::from_f64(3.0)), <$ty>::from_f64(3.0));
+            assert_eq!(<$ty as Signed>::signum(<$ty>::from_f64(-3.0)), <$ty>::from_f64(-1.0));
+            assert_eq!(<$ty as Signed>::signum(<$ty>::from_f64(3.0)), <$ty>::from_f64(1.0));
+
+            assert!(<$ty as Signed>::is_positive(<$ty>::from_f64(1.0)));
+            assert!(!<$ty as Signed>::is_positive(<$ty>::from_f64(0.0)));
+            assert!(<$ty as Signed>::is_negative(<$ty>::from_f64(-1.0)));
+            assert!(!<$ty as Signed>::is_negative(<$ty>::from_f64(0.0)));
+        )*};
+    }
+    check!(f16, bf16);
 }
 
 #[test]
@@ -404,6 +463,25 @@ fn float_special_values() {
     check!(f32, f64);
 }
 
+#[test]
+fn half_special_values() {
+    macro_rules! check {
+        ($($ty:ty),*) => {$(
+            assert!(<$ty as Float>::NAN.is_nan());
+            assert_eq!(<$ty as Float>::INFINITY, <$ty>::INFINITY);
+            assert_eq!(<$ty as Float>::NEG_INFINITY, <$ty>::NEG_INFINITY);
+            assert!(<$ty as Float>::sqrt(<$ty>::from_f64(-1.0)).is_nan());
+            assert!(<$ty as Float>::is_nan(<$ty as Float>::NAN));
+            assert!(!<$ty as Float>::is_nan(<$ty>::from_f64(1.0)));
+            assert!(<$ty as Float>::is_finite(<$ty>::from_f64(1.0)));
+            assert!(!<$ty as Float>::is_finite(<$ty as Float>::INFINITY));
+            assert!(!<$ty as Float>::is_finite(<$ty as Float>::NAN));
+            assert_eq!(<$ty as Float>::from_f64(1.5), <$ty>::from_f64(1.5));
+        )*};
+    }
+    check!(f16, bf16);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(4096))]
 
@@ -484,4 +562,33 @@ fn float_trig_and_hyperbolic_spot_checks() {
     assert_abs_diff_eq!(<f64 as Float>::log10(1000.0), 3.0, epsilon = 1e-12);
     assert_eq!(<f64 as Float>::round(2.5), 3.0);
     assert_eq!(<f64 as Float>::round(-2.5), -3.0);
+}
+
+#[test]
+fn half_float_math_matches_f32() {
+    // The half transcendentals delegate through `f32`, so they must agree with
+    // the `f32` result rounded back to the half format.
+    macro_rules! check {
+        ($($ty:ty),*) => {$(
+            let x = <$ty>::from_f64(2.0);
+            assert_eq!(<$ty as Float>::sqrt(x), <$ty>::from_f32(2.0f32.sqrt()));
+            assert_eq!(<$ty as Float>::exp(x), <$ty>::from_f32(2.0f32.exp()));
+            assert_eq!(<$ty as Float>::ln(x), <$ty>::from_f32(2.0f32.ln()));
+            assert_eq!(<$ty as Float>::tanh(x), <$ty>::from_f32(2.0f32.tanh()));
+            assert_eq!(<$ty as Float>::sin(x), <$ty>::from_f32(2.0f32.sin()));
+            assert_eq!(<$ty as Float>::log2(x), <$ty>::from_f32(2.0f32.log2()));
+            assert_eq!(<$ty as Float>::exp2(x), <$ty>::from_f32(2.0f32.exp2()));
+            assert_eq!(<$ty as Float>::recip(x), <$ty>::from_f32(2.0f32.recip()));
+            assert_eq!(<$ty as Float>::powi(x, 3), <$ty>::from_f32(2.0f32.powi(3)));
+            assert_eq!(
+                <$ty as Float>::sigmoid(x),
+                <$ty>::from_f32(1.0 / (1.0 + (-2.0f32).exp()))
+            );
+            assert_eq!(
+                <$ty as Float>::round(<$ty>::from_f64(2.5)),
+                <$ty>::from_f32(2.5f32.round())
+            );
+        )*};
+    }
+    check!(f16, bf16);
 }
