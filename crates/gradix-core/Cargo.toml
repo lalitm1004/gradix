@@ -8,6 +8,23 @@ thiserror = "2.0.0"
 
 [dev-dependencies]
 approx = "0.5.0"
+criterion = "0.5.0"
 paste = "1.0.0"
 proptest = "1.0.0"
 static_assertions = "1.0.0"
+
+[[bench]]
+name = "elementwise"
+harness = false
+
+[[bench]]
+name = "reductions"
+harness = false
+
+[[bench]]
+name = "matmul"
+harness = false
+
+[[bench]]
+name = "layout"
+harness = false
